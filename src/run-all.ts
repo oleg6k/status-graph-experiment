@@ -7,19 +7,20 @@ const N = Number(process.argv[3] ?? 1000)
 
 async function main() {
   const out: Record<string, Metrics[]> = {}
-  for (const s of Object.keys(STRATEGIES)) {
+  const only = process.env.ONLY?.split(',')
+  for (const s of Object.keys(STRATEGIES).filter(k => !only || only.includes(k))) {
     const runs: Metrics[] = []
     for (let i = 0; i < RUNS; i++) runs.push(await run(s, flows(N, rng(100 + i)), 200 + i))
     out[s] = runs
     const keys = ['wrong_status', 'amount_mismatch', 'backward_callback', 'dup_callbacks',
-      'extra_retry_flips', 'callbacks', 'ideal_callbacks'] as const
+      'extra_retry_flips', 'callbacks', 'ideal_callbacks', 'events_per_s', 'p50_ms', 'p99_ms', 'retries'] as const
     const range = Object.fromEntries(keys.map(k => {
       const v = runs.map(r => r[k])
       return [k, `${Math.min(...v)}–${Math.max(...v)}`]
     }))
     console.log(s, JSON.stringify(range))
   }
-  writeFileSync('results.json', JSON.stringify(out, null, 1))
+  writeFileSync(process.env.OUT ?? 'results.json', JSON.stringify(out, null, 1))
 }
 
 main().catch(e => { console.error(e); process.exit(1) })

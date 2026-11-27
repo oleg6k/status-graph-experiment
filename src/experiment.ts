@@ -6,6 +6,8 @@
  * A3  drifted per-handler whitelists in application code (each handler has its own list)
  * A2  transitive reachability rule in application code, non-atomic
  * B   database guards the status; amount and callbacks follow incoming events
+ * D   last-writer-wins by source timestamp (atomic, fields and outbox together; clocks of sources differ)
+ * E   reachability rule in application code under SERIALIZABLE, retried on serialization failures
  * C   status graph: reachability enforced in WHERE, status-dependent fields move with
  *     the status, callbacks only from accepted transitions (outbox in the same statement)
  */
@@ -77,7 +79,17 @@ export function rng(seed: number) {
 type Rng = ReturnType<typeof rng>
 
 // ---------- synthetic flows: intermediate events carry a provisional amount, terminal ones the final
-export type Event = { status: Status; amount: number }
+export type Event = { status: Status; amount: number; ts: number }
+
+/** Which upstream system reports which status. Each source stamps events with its own clock. */
+const SOURCE: Record<Status, string> = {
+  queued: 'ledger', pending: 'ledger', screening: 'screening',
+  completed: 'processor', failed: 'processor', canceled: 'processor', rejected: 'processor',
+  refund_pending: 'refunds', refund_failed: 'refunds', refunded: 'refunds',
+}
+/** Spacing between consecutive real events and the maximum per-source clock offset, in ms. */
+export const STEP_MS = 100
+export const SKEW_MS = Number(process.env.SKEW_MS ?? 150)
 export type Flow = { id: number; kind: string; events: Event[]; expected: Event; init: Status }
 
 export function flows(n: number, r: Rng): Flow[] {
@@ -86,40 +98,48 @@ export function flows(n: number, r: Rng): Flow[] {
     const kind = r.pick(['deposit_ok', 'deposit_refund', 'payout_ok', 'payout_fail'], [5, 2, 2, 1])
     const final = r.int(1000, 100000)
     const prov = final - r.int(1, 900) // e.g. amount before fee / partial confirmation
-    const e = (status: Status, amount: number): Event => ({ status, amount })
+    const offset: Record<string, number> = {}
+    for (const src of ['ledger', 'screening', 'processor', 'refunds']) offset[src] = r.int(-SKEW_MS, SKEW_MS)
+    let step = 0
+    const e = (status: Status, amount: number): Event => ({ status, amount, ts: 1_000_000 + (step++) * STEP_MS + offset[SOURCE[status]] })
     let events: Event[]
     let expected: Event
     if (kind === 'deposit_ok') {
-      events = [e('pending', prov), e('screening', prov), e('completed', final)]; expected = e('completed', final)
+      events = [e('pending', prov), e('screening', prov), e('completed', final)]; expected = { status: 'completed', amount: final, ts: 0 }
     } else if (kind === 'deposit_refund') {
       events = [e('pending', prov), e('screening', prov), e('rejected', final), e('refund_pending', final),
         e('refund_failed', final), e('refund_pending', final), e('refunded', final)]
-      expected = e('refunded', final)
+      expected = { status: 'refunded', amount: final, ts: 0 }
     } else if (kind === 'payout_ok') {
-      events = [e('queued', prov), e('pending', prov), e('screening', prov), e('completed', final)]; expected = e('completed', final)
+      events = [e('queued', prov), e('pending', prov), e('screening', prov), e('completed', final)]; expected = { status: 'completed', amount: final, ts: 0 }
     } else {
-      events = [e('queued', prov), e('pending', prov), e('screening', prov), e('failed', final)]; expected = e('failed', final)
+      events = [e('queued', prov), e('pending', prov), e('screening', prov), e('failed', final)]; expected = { status: 'failed', amount: final, ts: 0 }
     }
     out.push({ id, kind, events, expected, init: events[0].status })
   }
   return out
 }
 
-function deliver(f: Flow, r: Rng, dupP = 0.3): Event[] {
+/** ORDERED=1 delivers each flow in its real order without duplicates (what example-based tests do). */
+const ORDERED = process.env.ORDERED === '1'
+function deliver(f: Flow, r: Rng, dupP = ORDERED ? 0 : 0.3): Event[] {
   const ev: Event[] = []
   for (const e of f.events.slice(1)) { // the first event creates the row
     ev.push(e)
     if (r.next() < dupP) ev.push(e)
   }
-  return r.shuffle(ev)
+  return ORDERED ? ev : r.shuffle(ev)
 }
 
 const SCHEMA = `
 DROP TABLE IF EXISTS payment, callback;
-CREATE TABLE payment(id int PRIMARY KEY, status text NOT NULL, amount bigint NOT NULL);
+CREATE TABLE payment(id int PRIMARY KEY, status text NOT NULL, amount bigint NOT NULL, ts bigint NOT NULL DEFAULT 0);
 CREATE TABLE callback(seq bigserial PRIMARY KEY, payment_id int, status text, amount bigint);`
 
-const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
+/** PERF=1 removes the artificial handler delays so that only database cost is measured. */
+const PERF = process.env.PERF === '1'
+const sleep = (ms: number) => PERF ? Promise.resolve() : new Promise(res => setTimeout(res, ms))
+let retries = 0
 
 // ---------- write strategies
 type Apply = (c: PoolClient, id: number, e: Event) => Promise<void>
@@ -153,7 +173,7 @@ const DRIFTED: Record<Status, (current: Status) => boolean> = {
 export const STRATEGIES: Record<string, Apply> = {
   A_adjacency_only: readCheckWrite((cur, t) => GRAPH[cur].includes(t)),
   A3_drifted_handler_whitelists: readCheckWrite((cur, t) => DRIFTED[t](cur)),
-  A2_reachability_in_app_non_atomic: readCheckWrite((cur, t) => REACH[cur].has(t)),
+  A2_reachability_in_app_non_atomic: readCheckWrite((cur, t) => cur !== t && REACH[cur].has(t)),
 
   B_db_guard_only: async (c, id, e) => {
     await c.query('BEGIN')
@@ -166,6 +186,40 @@ export const STRATEGIES: Record<string, Apply> = {
     // the notifier consumes the incoming event, independently of the database decision
     await c.query('INSERT INTO callback(payment_id,status,amount) VALUES($1,$2,$3)', [id, e.status, e.amount])
     await c.query('COMMIT')
+  },
+
+  /** Alternative: last-writer-wins by source timestamp. Atomic, fields and outbox move together,
+   *  but the order is taken from clocks of different upstream systems. */
+  D_last_writer_wins_by_source_ts: async (c, id, e) => {
+    await c.query(
+      `WITH moved AS (
+         UPDATE payment SET status = $1, amount = $2, ts = $3
+         WHERE id = $4 AND ts < $3
+         RETURNING id, status, amount)
+       INSERT INTO callback(payment_id, status, amount)
+       SELECT id, status, amount FROM moved`,
+      [e.status, e.amount, e.ts, id])
+  },
+
+  /** Alternative: the same reachability rule in application code, made safe by SERIALIZABLE and retries. */
+  E_reachability_in_app_serializable: async (c, id, e) => {
+    for (;;) {
+      try {
+        await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE')
+        const { rows } = await c.query('SELECT status FROM payment WHERE id=$1', [id])
+        await sleep(Math.random() * 2)
+        if (rows[0].status !== e.status && REACH[rows[0].status as Status].has(e.status)) {
+          await c.query('UPDATE payment SET status=$1, amount=$2 WHERE id=$3', [e.status, e.amount, id])
+          await c.query('INSERT INTO callback(payment_id,status,amount) VALUES($1,$2,$3)', [id, e.status, e.amount])
+        }
+        await c.query('COMMIT')
+        return
+      } catch (err: any) {
+        await c.query('ROLLBACK').catch(() => {})
+        if (err.code !== '40001' && err.code !== '40P01') throw err
+        retries++
+      }
+    }
   },
 
   C_status_graph: async (c, id, e) => {
@@ -184,29 +238,40 @@ export type Metrics = {
   flows: number; events: number
   wrong_status: number; amount_mismatch: number; backward_callback: number
   dup_callbacks: number; extra_retry_flips: number; callbacks: number; ideal_callbacks: number
+  wall_ms: number; events_per_s: number; p50_ms: number; p99_ms: number; retries: number
 }
 
-export async function run(strategy: string, fl: Flow[], seed: number, workers = 16): Promise<Metrics> {
+export async function run(strategy: string, fl: Flow[], seed: number, workers = Number(process.env.WORKERS ?? 16)): Promise<Metrics> {
   const r = rng(seed)
   const pool = new Pool({ host: process.env.PGHOST ?? '/tmp', user: process.env.PGUSER ?? 'postgres', max: workers + 2 })
   await pool.query(SCHEMA)
   for (const f of fl) {
-    await pool.query('INSERT INTO payment VALUES($1,$2,$3)', [f.id, f.init, f.events[0].amount])
+    await pool.query('INSERT INTO payment VALUES($1,$2,$3,$4)', [f.id, f.init, f.events[0].amount, f.events[0].ts])
     await pool.query('INSERT INTO callback(payment_id,status,amount) VALUES($1,$2,$3)', [f.id, f.init, f.events[0].amount])
   }
-  const jobs = r.shuffle(fl.flatMap(f => deliver(f, r).map(e => ({ id: f.id, e })))) // interleave flows
+  const perFlow = fl.map(f => deliver(f, r).map(e => ({ id: f.id, e })))
+  // interleave flows; in ORDERED mode one flow is applied sequentially, flows run in parallel
+  const jobs = ORDERED ? perFlow.flat() : r.shuffle(perFlow.flat())
   const apply = STRATEGIES[strategy]
   let next = 0
+  retries = 0
+  const lat: number[] = []
+  const t0 = performance.now()
   await Promise.all(Array.from({ length: workers }, async () => {
     while (next < jobs.length) {
       const job = jobs[next++]
       const c = await pool.connect()
       try {
         await sleep(Math.random() * 3)
+        const a = performance.now()
         await apply(c, job.id, job.e)
+        lat.push(performance.now() - a)
       } finally { c.release() }
     }
   }))
+  const wall = performance.now() - t0
+  lat.sort((x, y) => x - y)
+  const q = (p: number) => Math.round(lat[Math.min(lat.length - 1, Math.floor(p * lat.length))] * 100) / 100
   const rows = new Map(
     (await pool.query<{ id: number; status: Status; amount: string }>('SELECT id,status,amount FROM payment')).rows
       .map(x => [x.id, x] as const))
@@ -218,7 +283,8 @@ export async function run(strategy: string, fl: Flow[], seed: number, workers = 
   await pool.end()
 
   const m: Metrics = { flows: fl.length, events: jobs.length, wrong_status: 0, amount_mismatch: 0,
-    backward_callback: 0, dup_callbacks: 0, extra_retry_flips: 0, callbacks: 0, ideal_callbacks: 0 }
+    backward_callback: 0, dup_callbacks: 0, extra_retry_flips: 0, callbacks: 0, ideal_callbacks: 0,
+    wall_ms: Math.round(wall), events_per_s: Math.round(jobs.length / (wall / 1000)), p50_ms: q(0.5), p99_ms: q(0.99), retries }
   for (const f of fl) {
     const row = rows.get(f.id)!
     if (row.status !== f.expected.status) m.wrong_status++
