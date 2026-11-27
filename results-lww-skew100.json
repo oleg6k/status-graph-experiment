@@ -1,0 +1,52 @@
+{
+ "D_last_writer_wins_by_source_ts": [
+  {
+   "flows": 1000,
+   "events": 4039,
+   "wrong_status": 114,
+   "amount_mismatch": 0,
+   "backward_callback": 76,
+   "dup_callbacks": 9,
+   "extra_retry_flips": 0,
+   "callbacks": 2800,
+   "ideal_callbacks": 4166,
+   "wall_ms": 668,
+   "events_per_s": 6050,
+   "p50_ms": 0.79,
+   "p99_ms": 4.65,
+   "retries": 0
+  },
+  {
+   "flows": 1000,
+   "events": 3990,
+   "wrong_status": 93,
+   "amount_mismatch": 0,
+   "backward_callback": 60,
+   "dup_callbacks": 12,
+   "extra_retry_flips": 0,
+   "callbacks": 2763,
+   "ideal_callbacks": 4063,
+   "wall_ms": 584,
+   "events_per_s": 6835,
+   "p50_ms": 0.69,
+   "p99_ms": 3.1,
+   "retries": 0
+  },
+  {
+   "flows": 1000,
+   "events": 4092,
+   "wrong_status": 121,
+   "amount_mismatch": 0,
+   "backward_callback": 77,
+   "dup_callbacks": 14,
+   "extra_retry_flips": 0,
+   "callbacks": 2746,
+   "ideal_callbacks": 4108,
+   "wall_ms": 609,
+   "events_per_s": 6723,
+   "p50_ms": 0.72,
+   "p99_ms": 4.79,
+   "retries": 0
+  }
+ ]
+}

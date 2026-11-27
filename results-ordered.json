@@ -1,0 +1,128 @@
+{
+ "A_adjacency_only": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 0,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1302,
+   "ideal_callbacks": 1302,
+   "wall_ms": 3530,
+   "events_per_s": 284,
+   "p50_ms": 1.86,
+   "p99_ms": 5.3,
+   "retries": 0
+  }
+ ],
+ "A3_drifted_handler_whitelists": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 0,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1302,
+   "ideal_callbacks": 1302,
+   "wall_ms": 3408,
+   "events_per_s": 294,
+   "p50_ms": 1.79,
+   "p99_ms": 3.92,
+   "retries": 0
+  }
+ ],
+ "A2_reachability_in_app_non_atomic": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 0,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1302,
+   "ideal_callbacks": 1302,
+   "wall_ms": 3272,
+   "events_per_s": 306,
+   "p50_ms": 1.68,
+   "p99_ms": 2.79,
+   "retries": 0
+  }
+ ],
+ "B_db_guard_only": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 0,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1302,
+   "ideal_callbacks": 1302,
+   "wall_ms": 2177,
+   "events_per_s": 460,
+   "p50_ms": 0.56,
+   "p99_ms": 1.39,
+   "retries": 0
+  }
+ ],
+ "D_last_writer_wins_by_source_ts": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 67,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1132,
+   "ideal_callbacks": 1302,
+   "wall_ms": 1864,
+   "events_per_s": 538,
+   "p50_ms": 0.42,
+   "p99_ms": 0.91,
+   "retries": 0
+  }
+ ],
+ "E_reachability_in_app_serializable": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 0,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1302,
+   "ideal_callbacks": 1302,
+   "wall_ms": 3212,
+   "events_per_s": 312,
+   "p50_ms": 1.64,
+   "p99_ms": 2.33,
+   "retries": 0
+  }
+ ],
+ "C_status_graph": [
+  {
+   "flows": 300,
+   "events": 1002,
+   "wrong_status": 0,
+   "amount_mismatch": 0,
+   "backward_callback": 0,
+   "dup_callbacks": 0,
+   "extra_retry_flips": 0,
+   "callbacks": 1302,
+   "ideal_callbacks": 1302,
+   "wall_ms": 1786,
+   "events_per_s": 561,
+   "p50_ms": 0.35,
+   "p99_ms": 0.59,
+   "retries": 0
+  }
+ ]
+}
